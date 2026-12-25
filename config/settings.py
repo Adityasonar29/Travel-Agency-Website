@@ -142,6 +142,10 @@ EMAIL_PROVIDER = os.environ.get("EMAIL_PROVIDER", "smtp").strip().lower()
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 RESEND_API_TIMEOUT = env.int("RESEND_API_TIMEOUT", default=15)
 RESEND_REPLY_TO = os.environ.get("RESEND_REPLY_TO", "").strip()
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+BREVO_API_TIMEOUT = env.int("BREVO_API_TIMEOUT", default=15)
+BREVO_REPLY_TO = os.environ.get("BREVO_REPLY_TO", "").strip()
+EMAIL_LOGO_URL = os.environ.get("EMAIL_LOGO_URL", "").strip()
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
@@ -149,7 +153,7 @@ EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=5)
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get(
-    "DEFAULT_FROM_EMAIL", "Voyage Travel <noreply@example.com>"
+    "DEFAULT_FROM_EMAIL", "Voyage Travel <voyage.26.travels@gmail.com>"
 )
 
 LOGGING = {

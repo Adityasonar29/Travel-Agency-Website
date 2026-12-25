@@ -14,7 +14,10 @@ from apps.core.utils.email_queue import process_next_email
 from apps.core.utils.mailer import _queue_email, send_admin_message
 
 
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    EMAIL_PROVIDER="smtp",
+)
 class OutboundEmailQueueTests(TestCase):
     def setUp(self):
         mail.outbox.clear()

@@ -4,6 +4,7 @@ import logging
 import mimetypes
 import os
 from datetime import timedelta
+from email.utils import parseaddr
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -132,6 +133,85 @@ def _send_with_resend(queued_email):
     return result["id"]
 
 
+def _send_with_brevo(queued_email):
+    """Send a queued message through Brevo's HTTPS transactional API."""
+    if not settings.BREVO_API_KEY:
+        raise RuntimeError(
+            "EMAIL_PROVIDER is set to brevo but BREVO_API_KEY is not configured."
+        )
+
+    sender = queued_email.sender or settings.DEFAULT_FROM_EMAIL
+    sender_name, sender_email = parseaddr(sender)
+    if not sender_email:
+        raise RuntimeError(f"Invalid sender email address: {sender!r}")
+
+    html_content = queued_email.body_html or ""
+    if settings.EMAIL_LOGO_URL:
+        html_content = html_content.replace(
+            "cid:voyage-logo", settings.EMAIL_LOGO_URL
+        )
+
+    payload = {
+        "sender": {
+            "name": sender_name or "Voyage Travel",
+            "email": sender_email,
+        },
+        "to": [{"email": queued_email.recipient}],
+        "subject": queued_email.subject,
+        "textContent": queued_email.body_text,
+    }
+    if html_content:
+        payload["htmlContent"] = html_content
+    if settings.BREVO_REPLY_TO:
+        payload["replyTo"] = {"email": settings.BREVO_REPLY_TO}
+
+    attachments = []
+    if queued_email.attachment_data:
+        for attachment in queued_email.attachment_data:
+            attachments.append({
+                "name": attachment["filename"],
+                "content": attachment["content"],
+            })
+    else:
+        for attachment_path in queued_email.attachment_paths:
+            if not os.path.isfile(attachment_path):
+                raise FileNotFoundError(
+                    f"Queued email attachment does not exist: {attachment_path}"
+                )
+            with open(attachment_path, "rb") as attachment_file:
+                attachments.append({
+                    "name": os.path.basename(attachment_path),
+                    "content": base64.b64encode(attachment_file.read()).decode("ascii"),
+                })
+    if attachments:
+        payload["attachment"] = attachments
+
+    request = Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "api-key": settings.BREVO_API_KEY,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "VoyageTravel/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=settings.BREVO_API_TIMEOUT) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        response_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"Brevo API returned HTTP {exc.code}: {response_body[:1000]}"
+        ) from exc
+
+    message_id = result.get("messageId") if isinstance(result, dict) else None
+    if not message_id:
+        raise RuntimeError("Brevo API response did not contain a message ID.")
+    return message_id
+
+
 def _send_with_django_backend(queued_email):
     message = EmailMultiAlternatives(
         queued_email.subject,
@@ -204,6 +284,8 @@ def process_next_email():
         _persist_legacy_attachments(queued_email)
         if settings.EMAIL_PROVIDER == "resend":
             provider_message_id = _send_with_resend(queued_email)
+        elif settings.EMAIL_PROVIDER == "brevo":
+            provider_message_id = _send_with_brevo(queued_email)
         else:
             _send_with_django_backend(queued_email)
             provider_message_id = ""

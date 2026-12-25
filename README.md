@@ -8,6 +8,7 @@
 
 <h3 align="center">Curated journeys. Made unforgettable.</h3>
 
+
 <p align="center">
   An editorial travel platform for discovering destinations,<br>
   planning a journey, and managing every step of a booking.

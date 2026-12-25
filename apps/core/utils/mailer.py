@@ -176,6 +176,7 @@ def _queue_email(
 def _send_html_email(subject, to_email, template_path, context=None, attachments=None):
     context = context or {}
     template_context = dict(context)
+    template_context.setdefault("site_url", settings.PUBLIC_SITE_URL)
     event = template_context.pop('_email_event', '') or template_path.rsplit('/', 1)[-1].replace('.html', '')
     log_body = template_context.pop('_email_log_body', None)
     booking_id = template_context.pop('_email_booking_id', None)

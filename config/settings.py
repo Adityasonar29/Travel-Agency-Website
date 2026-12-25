@@ -146,6 +146,9 @@ BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 BREVO_API_TIMEOUT = env.int("BREVO_API_TIMEOUT", default=15)
 BREVO_REPLY_TO = os.environ.get("BREVO_REPLY_TO", "").strip()
 EMAIL_LOGO_URL = os.environ.get("EMAIL_LOGO_URL", "").strip()
+PUBLIC_SITE_URL = os.environ.get(
+    "PUBLIC_SITE_URL", "https://travel-agency-website-ijxm.onrender.com"
+).rstrip("/")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)

@@ -138,6 +138,10 @@ EMAIL_BACKEND = os.environ.get(
         else "django.core.mail.backends.smtp.EmailBackend"
     ),
 )
+EMAIL_PROVIDER = os.environ.get("EMAIL_PROVIDER", "smtp").strip().lower()
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_API_TIMEOUT = env.int("RESEND_API_TIMEOUT", default=15)
+RESEND_REPLY_TO = os.environ.get("RESEND_REPLY_TO", "").strip()
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)

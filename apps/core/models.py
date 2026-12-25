@@ -75,6 +75,7 @@ class OutboundEmail(models.Model):
     body_text = models.TextField(blank=True)
     body_html = models.TextField(blank=True)
     attachment_paths = models.JSONField(default=list, blank=True)
+    attachment_data = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="queued")
     attempts = models.PositiveIntegerField(default=0)
     available_at = models.DateTimeField(default=timezone.now)

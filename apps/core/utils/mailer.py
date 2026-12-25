@@ -1,4 +1,7 @@
+import base64
+import mimetypes
 import re
+import os
 from email.utils import parseaddr
 from html import unescape
 from html.parser import HTMLParser
@@ -133,6 +136,19 @@ def _queue_email(
     booking_id=None,
 ):
     sender_email = parseaddr(settings.DEFAULT_FROM_EMAIL)[1] or settings.EMAIL_HOST_USER
+    attachment_paths = [str(path) for path in (attachments or []) if path]
+    attachment_data = []
+    for path in attachment_paths:
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Email attachment does not exist: {path}")
+        with open(path, "rb") as attachment_file:
+            attachment_data.append({
+                "filename": os.path.basename(path),
+                "content": base64.b64encode(attachment_file.read()).decode("ascii"),
+                "content_type": mimetypes.guess_type(path)[0]
+                or "application/octet-stream",
+            })
+
     with transaction.atomic():
         email_log = EmailLog.objects.create(
             sender=sender_email,
@@ -152,7 +168,8 @@ def _queue_email(
             subject=subject,
             body_text=text_content,
             body_html=html_content,
-            attachment_paths=[str(path) for path in (attachments or []) if path],
+            attachment_paths=attachment_paths,
+            attachment_data=attachment_data,
         )
 
 

@@ -249,7 +249,7 @@ py manage.py run_email_worker
 1. Apply migrations with `python manage.py migrate` before enabling the queue.
 2. Keep the existing web service and set its **Start Command** to `sh start.sh`. The script runs Gunicorn and the queue worker in the same service, so no extra service is needed.
 3. Use the persistent production database configured by `DATABASE_URL`. Queued messages survive service restarts.
-4. Configure a working email backend or provider. Retries cannot deliver mail while the provider is unavailable or misconfigured.
+4. To use Resend over HTTPS instead of SMTP, set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `DEFAULT_FROM_EMAIL` to an address on a domain verified with Resend. For testing without a domain, Resend's `onboarding@resend.dev` sender is restricted to the email registered with the Resend account; it is not suitable for general production delivery. Optionally set `RESEND_REPLY_TO` to an address that should receive replies. Invoice attachments are snapshotted into the database queue so the worker can deliver them after a restart or deploy; the VOYAGE logo is embedded in email HTML and in generated PDFs.
 
 </details>
 

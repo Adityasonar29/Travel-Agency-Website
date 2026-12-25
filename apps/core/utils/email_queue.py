@@ -1,6 +1,11 @@
+import base64
+import json
 import logging
+import mimetypes
 import os
 from datetime import timedelta
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
@@ -15,6 +20,158 @@ logger = logging.getLogger(__name__)
 
 _DELIVERY_LEASE = timedelta(minutes=5)
 _MAX_RETRY_DELAY_SECONDS = 60 * 60
+
+
+def _persist_legacy_attachments(queued_email):
+    if queued_email.attachment_data:
+        return
+
+    attachment_paths = []
+    attachment_data = []
+    for attachment_path in queued_email.attachment_paths:
+        if not os.path.isfile(attachment_path):
+            booking = Booking.objects.filter(
+                invoice_pdf_path=attachment_path
+            ).first()
+            if booking is None:
+                raise FileNotFoundError(
+                    f"Queued email attachment does not exist: {attachment_path}"
+                )
+            attachment_path = booking.generate_invoice()
+
+        with open(attachment_path, "rb") as attachment_file:
+            content = attachment_file.read()
+        attachment_paths.append(attachment_path)
+        attachment_data.append({
+            "filename": os.path.basename(attachment_path),
+            "content": base64.b64encode(content).decode("ascii"),
+            "content_type": mimetypes.guess_type(attachment_path)[0]
+            or "application/octet-stream",
+        })
+
+    if attachment_data:
+        OutboundEmail.objects.filter(pk=queued_email.pk).update(
+            attachment_paths=attachment_paths,
+            attachment_data=attachment_data,
+        )
+        queued_email.attachment_paths = attachment_paths
+        queued_email.attachment_data = attachment_data
+
+
+def _send_with_resend(queued_email):
+    if not settings.RESEND_API_KEY:
+        raise RuntimeError(
+            "EMAIL_PROVIDER is set to resend but RESEND_API_KEY is not configured."
+        )
+
+    payload = {
+        "from": queued_email.sender or settings.DEFAULT_FROM_EMAIL,
+        "to": [queued_email.recipient],
+        "subject": queued_email.subject,
+        "text": queued_email.body_text,
+    }
+    if settings.RESEND_REPLY_TO:
+        payload["reply_to"] = settings.RESEND_REPLY_TO
+    if queued_email.body_html:
+        payload["html"] = queued_email.body_html
+
+    attachments = []
+    if queued_email.attachment_data:
+        attachments.extend(queued_email.attachment_data)
+    else:
+        for attachment_path in queued_email.attachment_paths:
+            if not os.path.isfile(attachment_path):
+                raise FileNotFoundError(
+                    f"Queued email attachment does not exist: {attachment_path}"
+                )
+            with open(attachment_path, "rb") as attachment_file:
+                content = attachment_file.read()
+            attachments.append({
+                "filename": os.path.basename(attachment_path),
+                "content": base64.b64encode(content).decode("ascii"),
+                "content_type": mimetypes.guess_type(attachment_path)[0]
+                or "application/octet-stream",
+            })
+
+    if queued_email.body_html:
+        logo_path = os.path.join(settings.BASE_DIR, "static", "images", "voyage-logo.png")
+        if os.path.isfile(logo_path):
+            with open(logo_path, "rb") as logo_file:
+                logo_content = logo_file.read()
+            attachments.append({
+                "filename": "voyage-logo.png",
+                "content": base64.b64encode(logo_content).decode("ascii"),
+                "content_type": "image/png",
+                "content_id": "voyage-logo",
+            })
+
+    if attachments:
+        payload["attachments"] = attachments
+
+    request = Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+            "Content-Type": "application/json",
+            "User-Agent": "VoyageTravel/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=settings.RESEND_API_TIMEOUT) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        response_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"Resend API returned HTTP {exc.code}: {response_body[:1000]}"
+        ) from exc
+
+    if not isinstance(result, dict) or not result.get("id"):
+        raise RuntimeError("Resend API response did not contain an email ID.")
+    return result["id"]
+
+
+def _send_with_django_backend(queued_email):
+    message = EmailMultiAlternatives(
+        queued_email.subject,
+        queued_email.body_text,
+        queued_email.sender or settings.DEFAULT_FROM_EMAIL,
+        [queued_email.recipient],
+    )
+    if queued_email.body_html:
+        message.attach_alternative(queued_email.body_html, "text/html")
+
+        logo_path = os.path.join(settings.BASE_DIR, "static", "images", "voyage-logo.png")
+        if os.path.exists(logo_path):
+            from email.mime.image import MIMEImage
+
+            with open(logo_path, "rb") as logo_file:
+                logo = MIMEImage(logo_file.read(), _subtype="png")
+            logo.add_header("Content-ID", "<voyage-logo>")
+            logo.add_header("Content-Disposition", "inline", filename="voyage-logo.png")
+            message.attach(logo)
+
+    if queued_email.attachment_data:
+        for attachment in queued_email.attachment_data:
+            message.attach(
+                attachment["filename"],
+                base64.b64decode(attachment["content"]),
+                attachment.get("content_type", "application/octet-stream"),
+            )
+    else:
+        for attachment_path in queued_email.attachment_paths:
+            if not os.path.isfile(attachment_path):
+                raise FileNotFoundError(
+                    f"Queued email attachment does not exist: {attachment_path}"
+                )
+            message.attach_file(attachment_path)
+
+    sent_count = message.send(fail_silently=False)
+    if sent_count != 1:
+        raise RuntimeError(
+            f"Email backend reported {sent_count} delivered messages."
+        )
 
 
 def process_next_email():
@@ -44,37 +201,12 @@ def process_next_email():
 
     queued_email = OutboundEmail.objects.select_related("email_log").get(pk=email_id)
     try:
-        message = EmailMultiAlternatives(
-            queued_email.subject,
-            queued_email.body_text,
-            queued_email.sender or settings.DEFAULT_FROM_EMAIL,
-            [queued_email.recipient],
-        )
-        if queued_email.body_html:
-            message.attach_alternative(queued_email.body_html, "text/html")
-
-            logo_path = os.path.join(settings.BASE_DIR, "static", "images", "voyage-logo.png")
-            if os.path.exists(logo_path):
-                from email.mime.image import MIMEImage
-
-                with open(logo_path, "rb") as logo_file:
-                    logo = MIMEImage(logo_file.read(), _subtype="png")
-                logo.add_header("Content-ID", "<voyage-logo>")
-                logo.add_header("Content-Disposition", "inline", filename="voyage-logo.png")
-                message.attach(logo)
-
-        for attachment_path in queued_email.attachment_paths:
-            if not os.path.isfile(attachment_path):
-                raise FileNotFoundError(
-                    f"Queued email attachment does not exist: {attachment_path}"
-                )
-            message.attach_file(attachment_path)
-
-        sent_count = message.send(fail_silently=False)
-        if sent_count != 1:
-            raise RuntimeError(
-                f"Email backend reported {sent_count} delivered messages."
-            )
+        _persist_legacy_attachments(queued_email)
+        if settings.EMAIL_PROVIDER == "resend":
+            provider_message_id = _send_with_resend(queued_email)
+        else:
+            _send_with_django_backend(queued_email)
+            provider_message_id = ""
     except Exception as exc:
         retry_delay = min(
             60 * (2 ** min(queued_email.attempts - 1, 6)),
@@ -129,10 +261,11 @@ def process_next_email():
                 )
             bookings.update(**booking_update)
     logger.info(
-        "Email sent to %s (subject=%r, queue_id=%s, attempt=%s).",
+        "Email sent to %s (subject=%r, queue_id=%s, attempt=%s%s).",
         queued_email.recipient,
         queued_email.subject,
         email_id,
         queued_email.attempts,
+        f", provider_id={provider_message_id}" if provider_message_id else "",
     )
     return True
